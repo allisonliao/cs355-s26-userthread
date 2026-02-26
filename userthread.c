@@ -25,6 +25,7 @@ typedef struct thread {
   char* stack;  // pointer to allocated stack
 
   struct thread* next;
+  struct thread* all_next; // all_threads list linkage
   struct thread* prev;  // double linked-list?
 
   void (*func)(void*);
@@ -196,6 +197,8 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
   makecontext(&t->context, thread_wrapper, 0);
 
   t->next = lib.all_threads;
+
+  t->all_next = lib.all_threads;
   lib.all_threads = t;
 
   // call func with arg
