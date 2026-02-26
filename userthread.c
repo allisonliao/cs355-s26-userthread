@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
-// #include <valgrind/valgrind.h>
+#include <valgrind/valgrind.h>
 
 // #include "valgrind.h"
 
@@ -16,8 +16,10 @@ typedef enum { RUNNING, READY, BLOCKED, FINISHED } thread_state;
 // #define STACKSIZE (256*1024)
 
 typedef struct thread {
-  unsigned int thread_id;
-  unsigned int valgrind_id;
+  // unsigned int thread_id;
+  // unsigned int valgrind_id;
+  int thread_id;
+  int valgrind_id;
 
   thread_state state;  // running, ready, blocked, finished
   ucontext_t context;  // registers, stack pointer, etc
@@ -61,7 +63,12 @@ static void append(thread_t *t) {
   // if (lib.r_tail == NULL) return;
   t->next = NULL;
   t->prev = lib.r_tail;
-  lib.r_tail->next = t;
+  if (lib.r_tail == NULL) {
+    lib.r_head = t;
+  } else {
+    lib.r_tail->next = t;
+  }
+
   lib.r_tail = t; // FINISH FINISH FINISH THIS 
 
 }
@@ -71,7 +78,13 @@ static thread_t *pop() {
   if (lib.r_head == NULL) return NULL;
   thread_t *popped = lib.r_head;
   lib.r_head = lib.r_head->next;
-  lib.r_head->prev = NULL;
+  if (lib.r_head == NULL) {
+    lib.r_tail = NULL;
+  } else {
+    lib.r_head->prev = NULL;
+  }
+  popped->next = NULL;
+  popped->prev = NULL;
 
   return popped;
 }
@@ -175,7 +188,7 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
   // lib.r_tail.next = t;
   // lib.r_tail = t;
 
-  thread_t *t = malloc(sizeof(thread_t));
+  thread_t *t = (thread_t*)malloc(sizeof(thread_t));
   if (!t) return -1;
   memset(t, 0, sizeof(thread_t));
   t->thread_id = lib.next_tid++;
@@ -186,8 +199,9 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
   t->func = func;
   t->arg = arg;
   
-  t->stack = malloc(STACKSIZE);
+  t->stack = (char*)malloc(STACKSIZE);
   if (t->stack == NULL) { free(t); return -1; }
+  t->valgrind_id = VALGRIND_STACK_REGISTER(t->stack, t->stack + STACKSIZE);
 
   t->context.uc_stack.ss_sp = t->stack;
   t->context.uc_stack.ss_size = STACKSIZE;
@@ -219,7 +233,7 @@ int thread_yield(void) {
 
   // record time here
 
-  swapcontext(&lib.current, &lib.scheduler_context);
+  swapcontext(&lib.current->context, &lib.scheduler_context);
   return 0; 
 }
 
