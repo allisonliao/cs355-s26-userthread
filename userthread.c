@@ -1,27 +1,260 @@
+#define _XOPEN_SOURCE 700
 #include "userthread.h"
-#include "valgrind.h"
+// #include "valgrind.h"
+#include <ucontext.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/time.h>
+// #include <valgrind/valgrind.h>
 
-int thread_libinit(int policy)
-{
-    return 0;
+// #include "valgrind.h"
+
+typedef enum { RUNNING, READY, BLOCKED, FINISHED } thread_state;
+
+// #define STACKSIZE 8096
+// #define STACKSIZE (256*1024)
+
+typedef struct thread {
+  unsigned int thread_id;
+  unsigned int valgrind_id;
+
+  thread_state state;  // running, ready, blocked, finished
+  ucontext_t context;  // registers, stack pointer, etc
+
+  char* stack;  // pointer to allocated stack
+
+  struct thread* next;
+  struct thread* prev;  // double linked-list?
+
+  void (*func)(void*);
+  void *arg;
+
+  int join_waiting_on; // id of thread blocked on (-1 if not blocked)
+
+  // for PRIORITY
+  int priority;
+
+  // for SJF
+  unsigned int job_length;
+
+} thread_t;
+
+typedef struct {
+  thread_t* r_head;  // head of ready queue
+  thread_t* r_tail;  // tail of ready queue
+
+  thread_t* all_threads;  // linked-list all threads
+  thread_t* current;      // currently running thread
+
+  int policy;             // fifo, sjf, or priority
+  unsigned int next_tid;  // counter for assigning ids
+
+  ucontext_t scheduler_context;
+
+} thread_lib_t;
+
+static thread_lib_t lib;
+
+// function to add thread to tail
+static void append(thread_t *t) {
+  // if (lib.r_tail == NULL) return;
+  t->next = NULL;
+  t->prev = lib.r_tail;
+  lib.r_tail->next = t;
+  lib.r_tail = t; // FINISH FINISH FINISH THIS 
+
 }
 
-int thread_libterminate(void)
-{
-    return 0;
+// return last thread from head
+static thread_t *pop() {
+  if (lib.r_head == NULL) return NULL;
+  thread_t *popped = lib.r_head;
+  lib.r_head = lib.r_head->next;
+  lib.r_head->prev = NULL;
+
+  return popped;
 }
 
-int thread_create(void (*func)(void *), void *arg, int priority)
-{
-    return 0; 
+// scheduler runs next thread in scheduler_context
+static void scheduler(void) {
+  while (1) {
+    thread_t *next = pop();
+    if (!next) return;
+
+    next->state = RUNNING;
+    lib.current = next;
+
+    // TODO: SJF record time here
+
+    swapcontext(&lib.scheduler_context, &next->context);
+  }
 }
 
-int thread_yield(void)
-{
-    return 0;
+// thread wrapper (makecontext)
+static void thread_wrapper(void) {
+  lib.current->func(lib.current->arg); // run function
+
+  lib.current->state = FINISHED; // update state
+
+  for (thread_t *t = lib.all_threads; t!= NULL; t = t->next) {
+    if (t->join_waiting_on == lib.current->thread_id && t->state == BLOCKED) {
+      t->state = READY;
+      append(t);
+    }
+  }
+
+  swapcontext(&lib.current->context, &lib.scheduler_context);
 }
 
-int thread_join(int tid)
-{
+/**
+ * initialize the thread library. policy is one of the following enum ints:
+ * FIFO, SJF, or PRIORITY Upon success, thread_libinit returns 0. Upon failure,
+ * it will return -1.
+ */
+int thread_libinit(int policy) {
+  memset(&lib, 0, sizeof(lib));
+
+  lib.policy = policy;
+  lib.next_tid = 1; // 0 is no threads
+  lib.all_threads = NULL;
+  lib.r_head = NULL;
+  lib.r_tail = NULL;
+  lib.current = NULL;
+
+  if (getcontext(&lib.scheduler_context) == -1) {
+    return -1;
+  }
+  
+  lib.scheduler_context.uc_stack.ss_sp = malloc(STACKSIZE);
+  lib.scheduler_context.uc_stack.ss_size = STACKSIZE;
+  lib.scheduler_context.uc_link = NULL;
+
+  if (lib.scheduler_context.uc_stack.ss_sp == NULL) return -1;
+
+  makecontext(&lib.scheduler_context, scheduler, 0);
+
+  return 0;
+}
+
+/**
+ * called to shut down the thread library and do all necessary clean ups.
+ */
+int thread_libterminate(void) {
+  thread_t *t = lib.all_threads;
+  while (t != NULL) {
+    thread_t *next = t->next;
+    VALGRIND_STACK_DEREGISTER(t->valgrind_id);
+    free(t->stack);
+    free(t);
+    t = next;
+  }
+
+  free(lib.scheduler_context.uc_stack.ss_sp);
+  return 0; 
+}
+
+/**
+ * create a new thread. The last argument priority specifies the priority level
+ * if priority scheduling is selected. When a newly created thread starts, it
+ * will call the function pointed to by func and pass it the single argument
+ * arg. When a thread calls thread_create, the caller does not yield the CPU.
+ * The newly created thread is put on the ready queue but is not executed right
+ * away.
+ *
+ * returns a positive integer thread ID that can be used later to call
+ * thread_join and thus wait for a given thread to terminate. Upon failure, it
+ * will return -1.
+ */
+int thread_create(void (*func)(void*), void* arg, int priority) {
+  // thread_t t = {.priority = priority,
+  //                 .thread_id = lib.next_tid,
+  //                 .next = NULL,
+  //                 .prev = lib.r_tail};
+  // lib.next_tid++;
+  // lib.r_tail.next = t;
+  // lib.r_tail = t;
+
+  thread_t *t = malloc(sizeof(thread_t));
+  if (!t) return -1;
+  memset(t, 0, sizeof(thread_t));
+  t->thread_id = lib.next_tid++;
+  
+  t->priority = priority;
+  t->state = READY;
+  t->join_waiting_on = -1;
+  t->func = func;
+  t->arg = arg;
+  
+  t->stack = malloc(STACKSIZE);
+  if (t->stack == NULL) { free(t); return -1; }
+
+  t->context.uc_stack.ss_sp = t->stack;
+  t->context.uc_stack.ss_size = STACKSIZE;
+  t->context.uc_link = NULL;
+
+  makecontext(&t->context, thread_wrapper, 0);
+
+  t->next = lib.all_threads;
+  lib.all_threads = t;
+
+  // call func with arg
+
+  return t->thread_id;
+}
+
+/**
+ * causes the current/calling thread to yield the CPU to the next runnable
+ * thread. The yielding thread should be put at the tail of the ready queue. If
+ * the caller is the only runnable thread, it will be selected to run again, in
+ * other words, the yield will have no effect.
+ *
+ * Upon success, thread_yield should return 0. You may assume that the call
+ * always succeeds, which is on par with the current Linux pthread_yield
+ * implementation.
+ */
+int thread_yield(void) { 
+  lib.current->state = READY;
+  append(lib.current);
+
+  // record time here
+
+  swapcontext(&lib.current, &lib.scheduler_context);
+  return 0; 
+}
+
+/**
+ * suspends execution of the calling thread until the target thread terminates.
+ *
+ * Upon success, thread_join should return 0 (this includes, of course, the case
+ * where the thread is already finished). If given a bad ID or if any other
+ * failure ocurres, thread_join should return -1
+ */
+int thread_join(int tid) {
+  if (tid <= 0) return -1;
+
+  thread_t *target = NULL;
+  // thread_t *temp = lib.all_threads;
+
+  // while (temp) {
+  for (thread_t *temp = lib.all_threads; temp != NULL; temp = temp->next) {
+    if (temp->thread_id == tid) {
+      target = temp;
+      break;
+    }
+    // temp = temp->next;
+  }
+
+  if (!target) return -1;
+
+  if (target->state == FINISHED) {
     return 0;
+  }
+
+  // block current thread until target finishes
+  lib.current->state = BLOCKED;
+  lib.current->join_waiting_on = tid;
+
+  swapcontext(&lib.current->context, &lib.scheduler_context);
+  return 0;
 }
