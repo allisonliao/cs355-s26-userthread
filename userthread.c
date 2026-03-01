@@ -90,11 +90,23 @@ static thread_t *pop() {
   return popped;
 }
 
+// helper for scheduler
+static int all_done(void) {
+    for (thread_t *t = lib.all_threads; t; t = t->all_next) {
+        if (t->state != FINISHED)
+            return 0;
+    }
+    return 1;
+}
+
 // scheduler runs next thread in scheduler_context
 static void scheduler(void) {
   while (1) {
     thread_t *next = pop();
-    if (!next) return;
+    if (!next) {
+      if (all_done()) exit(0);
+      continue;
+    }
 
     next->state = RUNNING;
     lib.current = next;
@@ -111,7 +123,7 @@ static void thread_wrapper(void) {
 
   lib.current->state = FINISHED; // update state
 
-  for (thread_t *t = lib.all_threads; t!= NULL; t = t->next) {
+  for (thread_t *t = lib.all_threads; t!= NULL; t = t->all_next) {
     if (t->join_waiting_on == lib.current->thread_id && t->state == BLOCKED) {
       t->state = READY;
       append(t);
@@ -142,11 +154,29 @@ int thread_libinit(int policy) {
   
   lib.scheduler_context.uc_stack.ss_sp = malloc(STACKSIZE);
   lib.scheduler_context.uc_stack.ss_size = STACKSIZE;
+  lib.scheduler_context.uc_stack.ss_flags = 0;
   lib.scheduler_context.uc_link = NULL;
 
   if (lib.scheduler_context.uc_stack.ss_sp == NULL) return -1;
 
   makecontext(&lib.scheduler_context, scheduler, 0);
+
+  thread_t *main_thread = (thread_t*)malloc(sizeof(thread_t));
+  if (!main_thread) return -1;
+
+  memset(main_thread, 0, sizeof(thread_t));
+
+  main_thread->thread_id = 0;
+  main_thread->state = RUNNING;
+  main_thread->join_waiting_on = -1;
+
+  getcontext(&main_thread->context);
+
+  lib.current = main_thread;
+
+  /* add to all_threads list */
+  main_thread->all_next = lib.all_threads;
+  lib.all_threads = main_thread;
 
   return 0;
 }
@@ -157,7 +187,7 @@ int thread_libinit(int policy) {
 int thread_libterminate(void) {
   thread_t *t = lib.all_threads;
   while (t != NULL) {
-    thread_t *next = t->next;
+    thread_t *next = t->all_next;
     VALGRIND_STACK_DEREGISTER(t->valgrind_id);
     free(t->stack);
     free(t);
@@ -204,19 +234,23 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
   if (t->stack == NULL) { free(t); return -1; }
   t->valgrind_id = VALGRIND_STACK_REGISTER(t->stack, t->stack + STACKSIZE);
 
+  getcontext(&t->context);
+
   t->context.uc_stack.ss_sp = t->stack;
   t->context.uc_stack.ss_size = STACKSIZE;
   t->context.uc_link = NULL;
+  t->context.uc_stack.ss_flags = 0;
 
   makecontext(&t->context, thread_wrapper, 0);
+  // setcontext(&lib.scheduler_context);
 
-  t->next = lib.all_threads;
+  // t->next = lib.all_threads;
 
   t->all_next = lib.all_threads;
   lib.all_threads = t;
 
   // call func with arg
-
+  append(t);
   return t->thread_id;
 }
 
@@ -231,6 +265,8 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
  * implementation.
  */
 int thread_yield(void) { 
+  if (!lib.current) return 0;
+
   lib.current->state = READY;
   append(lib.current);
 
@@ -254,7 +290,7 @@ int thread_join(int tid) {
   // thread_t *temp = lib.all_threads;
 
   // while (temp) {
-  for (thread_t *temp = lib.all_threads; temp != NULL; temp = temp->next) {
+  for (thread_t *temp = lib.all_threads; temp != NULL; temp = temp->all_next) {
     if (temp->thread_id == tid) {
       target = temp;
       break;
