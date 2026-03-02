@@ -1,12 +1,12 @@
 #define _XOPEN_SOURCE 700
 #include "userthread.h"
 // #include "valgrind.h"
-#include <ucontext.h>
-#include <stdlib.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
+#include <ucontext.h>
 #include <valgrind/valgrind.h>
 
 typedef enum { RUNNING, READY, BLOCKED, FINISHED } thread_state;
@@ -23,13 +23,13 @@ typedef struct thread {
   char* stack;  // pointer to allocated stack
 
   struct thread* next;
-  struct thread* all_next; // all_threads list linkage
-  struct thread* prev;  // double linked-list?
+  struct thread* all_next;  // all_threads list linkage
+  struct thread* prev;      // double linked-list?
 
   void (*func)(void*);
-  void *arg;
+  void* arg;
 
-  int join_waiting_on; // id of thread blocked on (-1 if not blocked)
+  int join_waiting_on;  // id of thread blocked on (-1 if not blocked)
 
   // for PRIORITY
   int priority;
@@ -56,7 +56,7 @@ typedef struct {
 static thread_lib_t lib;
 
 // function to add thread to tail
-static void append(thread_t *t) {
+static void append(thread_t* t) {
   t->next = NULL;
   t->prev = lib.r_tail;
   if (lib.r_tail == NULL) {
@@ -66,10 +66,9 @@ static void append(thread_t *t) {
   }
 
   lib.r_tail = t;
-
 }
 
-static FILE *log_fp = NULL;
+static FILE* log_fp = NULL;
 
 static void log_init(void) {
   log_fp = fopen("userthread_log.txt", "w");
@@ -78,10 +77,11 @@ static void log_init(void) {
   }
 }
 
-static void log_event(const char *op, int tid, int priority) {
+static void log_event(const char* op, int tid, int priority) {
   if (!log_fp) return;
   clock_t ticks = clock();
-  fprintf(log_fp, "[%lu]\t%s\t%d\t%d\n", (unsigned long)ticks, op, tid, priority);
+  fprintf(log_fp, "[%lu]\t%s\t%d\t%d\n", (unsigned long)ticks, op, tid,
+          priority);
   fflush(log_fp);
 }
 
@@ -93,9 +93,9 @@ static void log_close(void) {
 }
 
 // return last thread from head
-static thread_t *pop() {
+static thread_t* pop() {
   if (lib.r_head == NULL) return NULL;
-  thread_t *popped = lib.r_head;
+  thread_t* popped = lib.r_head;
   lib.r_head = lib.r_head->next;
   if (lib.r_head == NULL) {
     lib.r_tail = NULL;
@@ -110,17 +110,16 @@ static thread_t *pop() {
 
 // helper for scheduler
 static int all_done(void) {
-    for (thread_t *t = lib.all_threads; t; t = t->all_next) {
-        if (t->state != FINISHED)
-            return 0;
-    }
-    return 1;
+  for (thread_t* t = lib.all_threads; t; t = t->all_next) {
+    if (t->state != FINISHED) return 0;
+  }
+  return 1;
 }
 
 // scheduler runs next thread in scheduler_context
 static void scheduler(void) {
   while (1) {
-    thread_t *next = pop();
+    thread_t* next = pop();
     if (!next) {
       if (all_done()) exit(0);
       continue;
@@ -139,13 +138,13 @@ static void scheduler(void) {
 
 // thread wrapper (makecontext)
 static void thread_wrapper(void) {
-  lib.current->func(lib.current->arg); // run function
+  lib.current->func(lib.current->arg);  // run function
 
-  lib.current->state = FINISHED; // update state
+  lib.current->state = FINISHED;  // update state
 
   log_event("FINISHED", lib.current->thread_id, lib.current->priority);
 
-  for (thread_t *t = lib.all_threads; t!= NULL; t = t->all_next) {
+  for (thread_t* t = lib.all_threads; t != NULL; t = t->all_next) {
     if (t->join_waiting_on == lib.current->thread_id && t->state == BLOCKED) {
       t->state = READY;
       append(t);
@@ -164,7 +163,7 @@ int thread_libinit(int policy) {
   memset(&lib, 0, sizeof(lib));
 
   lib.policy = policy;
-  lib.next_tid = 1; // 0 is no threads
+  lib.next_tid = 1;  // 0 is no threads
   lib.all_threads = NULL;
   lib.r_head = NULL;
   lib.r_tail = NULL;
@@ -175,7 +174,7 @@ int thread_libinit(int policy) {
   if (getcontext(&lib.scheduler_context) == -1) {
     return -1;
   }
-  
+
   lib.scheduler_context.uc_stack.ss_sp = malloc(STACKSIZE);
   lib.scheduler_context.uc_stack.ss_size = STACKSIZE;
   lib.scheduler_context.uc_stack.ss_flags = 0;
@@ -185,7 +184,7 @@ int thread_libinit(int policy) {
 
   makecontext(&lib.scheduler_context, scheduler, 0);
 
-  thread_t *main_thread = (thread_t*)malloc(sizeof(thread_t));
+  thread_t* main_thread = (thread_t*)malloc(sizeof(thread_t));
   if (!main_thread) return -1;
 
   memset(main_thread, 0, sizeof(thread_t));
@@ -211,9 +210,9 @@ int thread_libinit(int policy) {
  * called to shut down the thread library and do all necessary clean ups.
  */
 int thread_libterminate(void) {
-  thread_t *t = lib.all_threads;
+  thread_t* t = lib.all_threads;
   while (t != NULL) {
-    thread_t *next = t->all_next;
+    thread_t* next = t->all_next;
     VALGRIND_STACK_DEREGISTER(t->valgrind_id);
     free(t->stack);
     free(t);
@@ -222,7 +221,7 @@ int thread_libterminate(void) {
 
   free(lib.scheduler_context.uc_stack.ss_sp);
   log_close();
-  return 0; 
+  return 0;
 }
 
 /**
@@ -238,20 +237,22 @@ int thread_libterminate(void) {
  * will return -1.
  */
 int thread_create(void (*func)(void*), void* arg, int priority) {
-
-  thread_t *t = (thread_t*)malloc(sizeof(thread_t));
+  thread_t* t = (thread_t*)malloc(sizeof(thread_t));
   if (!t) return -1;
   memset(t, 0, sizeof(thread_t));
   t->thread_id = lib.next_tid++;
-  
+
   t->priority = priority;
   t->state = READY;
   t->join_waiting_on = -1;
   t->func = func;
   t->arg = arg;
-  
+
   t->stack = (char*)malloc(STACKSIZE);
-  if (t->stack == NULL) { free(t); return -1; }
+  if (t->stack == NULL) {
+    free(t);
+    return -1;
+  }
   t->valgrind_id = VALGRIND_STACK_REGISTER(t->stack, t->stack + STACKSIZE);
 
   getcontext(&t->context);
@@ -283,7 +284,7 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
  * always succeeds, which is on par with the current Linux pthread_yield
  * implementation.
  */
-int thread_yield(void) { 
+int thread_yield(void) {
   if (!lib.current) return 0;
 
   log_event("STOPPED", lib.current->thread_id, lib.current->priority);
@@ -294,7 +295,7 @@ int thread_yield(void) {
   // record time here
 
   swapcontext(&lib.current->context, &lib.scheduler_context);
-  return 0; 
+  return 0;
 }
 
 /**
@@ -307,9 +308,9 @@ int thread_yield(void) {
 int thread_join(int tid) {
   if (tid <= 0) return -1;
 
-  thread_t *target = NULL;
-  
-  for (thread_t *temp = lib.all_threads; temp != NULL; temp = temp->all_next) {
+  thread_t* target = NULL;
+
+  for (thread_t* temp = lib.all_threads; temp != NULL; temp = temp->all_next) {
     if (temp->thread_id == tid) {
       target = temp;
       break;
