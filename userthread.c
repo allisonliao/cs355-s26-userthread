@@ -6,14 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
+#include <time.h>
 #include <valgrind/valgrind.h>
 
-// #include "valgrind.h"
-
 typedef enum { RUNNING, READY, BLOCKED, FINISHED } thread_state;
-
-// #define STACKSIZE 8096
-// #define STACKSIZE (256*1024)
 
 typedef struct thread {
   // unsigned int thread_id;
@@ -61,7 +57,6 @@ static thread_lib_t lib;
 
 // function to add thread to tail
 static void append(thread_t *t) {
-  // if (lib.r_tail == NULL) return;
   t->next = NULL;
   t->prev = lib.r_tail;
   if (lib.r_tail == NULL) {
@@ -70,8 +65,31 @@ static void append(thread_t *t) {
     lib.r_tail->next = t;
   }
 
-  lib.r_tail = t; // FINISH FINISH FINISH THIS 
+  lib.r_tail = t;
 
+}
+
+static FILE *log_fp = NULL;
+
+static void log_init(void) {
+  log_fp = fopen("userthread_log.txt", "w");
+  if (!log_fp) {
+    fprintf(stderr, "Warning: could not open userthread_log.txt for writing\n");
+  }
+}
+
+static void log_event(const char *op, int tid, int priority) {
+  if (!log_fp) return;
+  clock_t ticks = clock();
+  fprintf(log_fp, "[%lu]\t%s\t%d\t%d\n", (unsigned long)ticks, op, tid, priority);
+  fflush(log_fp);
+}
+
+static void log_close(void) {
+  if (log_fp) {
+    fclose(log_fp);
+    log_fp = NULL;
+  }
 }
 
 // return last thread from head
@@ -113,6 +131,8 @@ static void scheduler(void) {
 
     // TODO: SJF record time here
 
+    log_event("SCHEDULED", next->thread_id, next->priority);
+
     swapcontext(&lib.scheduler_context, &next->context);
   }
 }
@@ -122,6 +142,8 @@ static void thread_wrapper(void) {
   lib.current->func(lib.current->arg); // run function
 
   lib.current->state = FINISHED; // update state
+
+  log_event("FINISHED", lib.current->thread_id, lib.current->priority);
 
   for (thread_t *t = lib.all_threads; t!= NULL; t = t->all_next) {
     if (t->join_waiting_on == lib.current->thread_id && t->state == BLOCKED) {
@@ -147,6 +169,8 @@ int thread_libinit(int policy) {
   lib.r_head = NULL;
   lib.r_tail = NULL;
   lib.current = NULL;
+
+  log_init();
 
   if (getcontext(&lib.scheduler_context) == -1) {
     return -1;
@@ -174,9 +198,11 @@ int thread_libinit(int policy) {
 
   lib.current = main_thread;
 
-  /* add to all_threads list */
+  // add to all_threads list
   main_thread->all_next = lib.all_threads;
   lib.all_threads = main_thread;
+
+  log_event("SCHEDULED", main_thread->thread_id, main_thread->priority);
 
   return 0;
 }
@@ -195,6 +221,7 @@ int thread_libterminate(void) {
   }
 
   free(lib.scheduler_context.uc_stack.ss_sp);
+  log_close();
   return 0; 
 }
 
@@ -211,13 +238,6 @@ int thread_libterminate(void) {
  * will return -1.
  */
 int thread_create(void (*func)(void*), void* arg, int priority) {
-  // thread_t t = {.priority = priority,
-  //                 .thread_id = lib.next_tid,
-  //                 .next = NULL,
-  //                 .prev = lib.r_tail};
-  // lib.next_tid++;
-  // lib.r_tail.next = t;
-  // lib.r_tail = t;
 
   thread_t *t = (thread_t*)malloc(sizeof(thread_t));
   if (!t) return -1;
@@ -242,12 +262,11 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
   t->context.uc_stack.ss_flags = 0;
 
   makecontext(&t->context, thread_wrapper, 0);
-  // setcontext(&lib.scheduler_context);
-
-  // t->next = lib.all_threads;
 
   t->all_next = lib.all_threads;
   lib.all_threads = t;
+
+  log_event("CREATED", t->thread_id, t->priority);
 
   // call func with arg
   append(t);
@@ -266,6 +285,8 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
  */
 int thread_yield(void) { 
   if (!lib.current) return 0;
+
+  log_event("STOPPED", lib.current->thread_id, lib.current->priority);
 
   lib.current->state = READY;
   append(lib.current);
@@ -287,15 +308,12 @@ int thread_join(int tid) {
   if (tid <= 0) return -1;
 
   thread_t *target = NULL;
-  // thread_t *temp = lib.all_threads;
-
-  // while (temp) {
+  
   for (thread_t *temp = lib.all_threads; temp != NULL; temp = temp->all_next) {
     if (temp->thread_id == tid) {
       target = temp;
       break;
     }
-    // temp = temp->next;
   }
 
   if (!target) return -1;
@@ -307,6 +325,7 @@ int thread_join(int tid) {
   // block current thread until target finishes
   lib.current->state = BLOCKED;
   lib.current->join_waiting_on = tid;
+  log_event("STOPPED", lib.current->thread_id, lib.current->priority);
 
   swapcontext(&lib.current->context, &lib.scheduler_context);
   return 0;
