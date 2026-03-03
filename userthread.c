@@ -40,9 +40,8 @@ typedef struct thread {
 } thread_t;
 
 typedef struct {
-  thread_t* r_head;  // head of ready queue
-  thread_t* r_tail;  // tail of ready queue
-
+  thread_t* r_head;       // head of ready queue
+  thread_t* r_tail;       // tail of ready queue
   thread_t* all_threads;  // linked-list all threads
   thread_t* current;      // currently running thread
 
@@ -56,7 +55,10 @@ typedef struct {
 
 static thread_lib_t lib;
 
-// function to add thread to tail
+/**
+ * Adds thread to end (tail) of ready queue.
+ * @param t Thread to append
+ */
 static void append(thread_t* t) {
   t->next = NULL;
   t->prev = lib.r_tail;
@@ -69,33 +71,10 @@ static void append(thread_t* t) {
   lib.r_tail = t;
 }
 
-/* --------------------------------- LOGGING -------------------------------- */
-
-static FILE* log_fp = NULL;
-
-static void log_init(void) {
-  log_fp = fopen("userthread_log.txt", "w");
-  if (!log_fp) {
-    fprintf(stderr, "Warning: could not open userthread_log.txt for writing\n");
-  }
-}
-
-static void log_event(const char* op, int tid, int priority) {
-  if (!log_fp) return;
-  clock_t ticks = clock();
-  fprintf(log_fp, "[%lu]\t%s\t%d\t%d\n", (unsigned long)ticks, op, tid,
-          priority);
-  fflush(log_fp);
-}
-
-static void log_close(void) {
-  if (log_fp) {
-    fclose(log_fp);
-    log_fp = NULL;
-  }
-}
-
-// return last thread from head
+/**
+ * Returns last thread from head and removes it from the queue.
+ * @return Newly removed thread
+ */
 static thread_t* pop() {
   if (lib.r_head == NULL) return NULL;
   thread_t* popped = lib.r_head;
@@ -111,7 +90,49 @@ static thread_t* pop() {
   return popped;
 }
 
-// helper for scheduler
+/* --------------------------------- LOGGING -------------------------------- */
+
+static FILE* log_fp = NULL;
+
+/**
+ * Initializes the log output file.
+ */
+static void log_init(void) {
+  log_fp = fopen("userthread_log.txt", "w");
+  if (!log_fp) {
+    fprintf(stderr, "Warning: could not open userthread_log.txt for writing\n");
+  }
+}
+
+/**
+ * Prints a log to the output file, including ticks, operation, thread ID, and
+ * priority (if applicable).
+ * @param op Operation to be logged
+ * @param tid ID of thread performing the operation
+ * @param priority Priority of thread if applicable
+ */
+static void log_event(const char* op, int tid, int priority) {
+  if (!log_fp) return;
+  clock_t ticks = clock();
+  fprintf(log_fp, "[%lu]\t%s\t%d\t%d\n", (unsigned long)ticks, op, tid,
+          priority);
+  fflush(log_fp);
+}
+
+/**
+ * Closes the log file.
+ */
+static void log_close(void) {
+  if (log_fp) {
+    fclose(log_fp);
+    log_fp = NULL;
+  }
+}
+
+/**
+ * Checks if all threads are finished.
+ * @return 1 if all threads are finished, 0 otherwise
+ */
 static int all_done(void) {
   for (thread_t* t = lib.all_threads; t; t = t->all_next) {
     if (t->state != FINISHED) return 0;
@@ -119,7 +140,9 @@ static int all_done(void) {
   return 1;
 }
 
-// scheduler runs next thread in scheduler_context
+/**
+ * Runs the next thread in scheduler_context.
+ */
 static void scheduler(void) {
   while (1) {
     thread_t* next = pop();
@@ -139,7 +162,10 @@ static void scheduler(void) {
   }
 }
 
-// thread wrapper (makecontext)
+/**
+ * Wrapper that calls the thread's function and provides a place for the thread
+ * to return to upon termination.
+ */
 static void thread_wrapper(void) {
   lib.current->func(lib.current->arg);  // run function
 
@@ -158,9 +184,9 @@ static void thread_wrapper(void) {
 }
 
 /**
- * initialize the thread library. policy is one of the following enum ints:
- * FIFO, SJF, or PRIORITY Upon success, thread_libinit returns 0. Upon failure,
- * it will return -1.
+ * Initializes the thread library, taking a policy.
+ * @param policy FIFO, SJF, or PRIORITY
+ * @return 0 on success, -1 failure
  */
 int thread_libinit(int policy) {
   memset(&lib, 0, sizeof(lib));
@@ -215,7 +241,8 @@ int thread_libinit(int policy) {
 }
 
 /**
- * called to shut down the thread library and do all necessary clean ups.
+ * Shuts down the thread library and do all necessary clean ups.
+ * @return 0
  */
 int thread_libterminate(void) {
   thread_t* t = lib.all_threads;
@@ -239,16 +266,13 @@ int thread_libterminate(void) {
 }
 
 /**
- * create a new thread. The last argument priority specifies the priority level
- * if priority scheduling is selected. When a newly created thread starts, it
- * will call the function pointed to by func and pass it the single argument
- * arg. When a thread calls thread_create, the caller does not yield the CPU.
- * The newly created thread is put on the ready queue but is not executed right
- * away.
- *
- * returns a positive integer thread ID that can be used later to call
- * thread_join and thus wait for a given thread to terminate. Upon failure, it
- * will return -1.
+ * Creates a new thread, calling the indicated function with the given argument.
+ * CPU is not yielded, new thread is put on the ready queue but not immediately
+ * executed.
+ * @param func Function to be called by new thread
+ * @param arg Single argument to be passed in
+ * @param priority Priority level, if priority scheduling is in use
+ * @return positive integer thread ID
  */
 int thread_create(void (*func)(void*), void* arg, int priority) {
   thread_t* t = (thread_t*)malloc(sizeof(thread_t));
@@ -289,14 +313,9 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
 }
 
 /**
- * causes the current/calling thread to yield the CPU to the next runnable
- * thread. The yielding thread should be put at the tail of the ready queue. If
- * the caller is the only runnable thread, it will be selected to run again, in
- * other words, the yield will have no effect.
- *
- * Upon success, thread_yield should return 0. You may assume that the call
- * always succeeds, which is on par with the current Linux pthread_yield
- * implementation.
+ * Causes current thread to yield the CPU to the next ready thread. The yielding
+ * thread is appended to the ready queue (tail).
+ * @return 0 on success
  */
 int thread_yield(void) {
   if (!lib.current) return 0;
@@ -313,11 +332,9 @@ int thread_yield(void) {
 }
 
 /**
- * suspends execution of the calling thread until the target thread terminates.
- *
- * Upon success, thread_join should return 0 (this includes, of course, the case
- * where the thread is already finished). If given a bad ID or if any other
- * failure ocurres, thread_join should return -1
+ * Suspends execution of the calling thread until the target thread terminates.
+ * @param tid ID of target thread to wait on
+ * @return 0 on sucess, -1 on failure
  */
 int thread_join(int tid) {
   if (tid <= 0) return -1;
