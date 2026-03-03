@@ -1,6 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "userthread.h"
-// #include "valgrind.h"
+#include "valgrind.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +50,7 @@ typedef struct {
   unsigned int next_tid;  // counter for assigning ids
 
   ucontext_t scheduler_context;
+  int scheduler_valgrind_id;
 
 } thread_lib_t;
 
@@ -184,6 +185,9 @@ int thread_libinit(int policy) {
 
   makecontext(&lib.scheduler_context, scheduler, 0);
 
+  // valgrind register scheduler
+  lib.scheduler_valgrind_id = VALGRIND_STACK_REGISTER(lib.scheduler_context.uc_stack.ss_sp, (char*)lib.scheduler_context.uc_stack.ss_sp+STACKSIZE);
+
   thread_t* main_thread = (thread_t*)malloc(sizeof(thread_t));
   if (!main_thread) return -1;
 
@@ -213,11 +217,17 @@ int thread_libterminate(void) {
   thread_t* t = lib.all_threads;
   while (t != NULL) {
     thread_t* next = t->all_next;
-    VALGRIND_STACK_DEREGISTER(t->valgrind_id);
-    free(t->stack);
+    if (t->stack != NULL) {
+      VALGRIND_STACK_DEREGISTER(t->valgrind_id);
+      free(t->stack);
+    }
+    
     free(t);
     t = next;
   }
+
+  // valgrind deregister scheduler
+  VALGRIND_STACK_DEREGISTER(lib.scheduler_valgrind_id);
 
   free(lib.scheduler_context.uc_stack.ss_sp);
   log_close();
