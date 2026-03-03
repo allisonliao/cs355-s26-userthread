@@ -1,6 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "userthread.h"
-#include "valgrind.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,11 +9,11 @@
 #include <ucontext.h>
 #include <valgrind/valgrind.h>
 
+#include "valgrind.h"
+
 typedef enum { RUNNING, READY, BLOCKED, FINISHED } thread_state;
 
 typedef struct thread {
-  // unsigned int thread_id;
-  // unsigned int valgrind_id;
   int thread_id;
   int valgrind_id;
 
@@ -68,6 +68,8 @@ static void append(thread_t* t) {
 
   lib.r_tail = t;
 }
+
+/* --------------------------------- LOGGING -------------------------------- */
 
 static FILE* log_fp = NULL;
 
@@ -186,7 +188,9 @@ int thread_libinit(int policy) {
   makecontext(&lib.scheduler_context, scheduler, 0);
 
   // valgrind register scheduler
-  lib.scheduler_valgrind_id = VALGRIND_STACK_REGISTER(lib.scheduler_context.uc_stack.ss_sp, (char*)lib.scheduler_context.uc_stack.ss_sp+STACKSIZE);
+  lib.scheduler_valgrind_id = VALGRIND_STACK_REGISTER(
+      lib.scheduler_context.uc_stack.ss_sp,
+      (char*)lib.scheduler_context.uc_stack.ss_sp + STACKSIZE);
 
   thread_t* main_thread = (thread_t*)malloc(sizeof(thread_t));
   if (!main_thread) return -1;
@@ -221,7 +225,7 @@ int thread_libterminate(void) {
       VALGRIND_STACK_DEREGISTER(t->valgrind_id);
       free(t->stack);
     }
-    
+
     free(t);
     t = next;
   }
