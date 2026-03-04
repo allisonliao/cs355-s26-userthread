@@ -390,6 +390,19 @@ int thread_libinit(int policy) {
 
   log_init();
 
+  // use sigalrm handler
+  if (lib.policy == SJF) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+
+    sa.sa_handler = sigalrm_handler;
+    sigemptyset(&sa.sa_mask);
+
+    // sa restart interrupted calls 
+    sa.sa_flags = SA_RESTART;
+    if (sigaction(SIGALRM, &sa, NULL) == -1) return -1;
+  }
+
   if (getcontext(&lib.scheduler_context) == -1) {
     return -1;
   }
