@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "userthread.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,7 +70,7 @@ typedef struct {
   double global_avg_len;  // global average job length
   int global_avg_ct;      // number of threads that are counted
 
-  struct sig_atomic_t preempt;
+  volatile sig_atomic_t preempt;
 
 } thread_lib_t;
 
@@ -146,21 +147,20 @@ static void stop_timer(void) {
  * Start burst when thread is about to run.
  * @param t Thread that is getting CPU
  */
-static void start_burst(thread_t t) { gettimeofday(&t.burst_start, NULL); }
+static void start_burst(thread_t *t) { gettimeofday(&t->burst_start, NULL); }
 
-static void end_burst(thread_t t) {
+static void end_burst(thread_t *t) {
   struct timeval now;
   gettimeofday(&now, NULL);
 
-  double elapsed = (now.tv_sec - t.burst_start.tv_sec) * 10 ^
-                   6 + (now.tv_usec - t.burst_start.tv_usec);
+  double elapsed = (now.tv_sec - t->burst_start.tv_sec) * 1e6 + (now.tv_usec - t->burst_start.tv_usec);
 
   // aging weight: new = ALPHA * last_time + (1 - ALPHA) * old
-  t.job_length = ALPHA * elapsed + (1.0 - ALPHA) * t.job_length;
+  t->job_length = ALPHA * elapsed + (1.0 - ALPHA) * t->job_length;
 
   // update globals
   lib.global_avg_ct++;
-  lib.global_avg_len += (t.job_length - lib.global_avg_len) / lib.global_avg_ct;
+  lib.global_avg_len += (t->job_length - lib.global_avg_len) / lib.global_avg_ct;
 }
 
 /* ------------------------- READY QUEUE OPERATIONS ------------------------- */
@@ -215,27 +215,27 @@ static void insert_sjf(thread_t* t) {
   }
 
   // find place to insert
-  thread_t curr = lib.r_head;
-  while (curr != NULL && curr.job_length <= t->job_length) {
-    curr = curr.next;
+  thread_t *curr = lib.r_head;
+  while (curr != NULL && curr->job_length <= t->job_length) {
+    curr = curr->next;
   }
 
   if (curr == NULL) {
     // insert at tail
     t->prev = lib.r_tail;
-    lib.r_tail.next = t;
+    lib.r_tail->next = t;
     lib.r_tail = t;
-  } else if (curr.prev == NULL) {
+  } else if (curr->prev == NULL) {
     // insert at head
-    lib.r_head.prev = t;
+    lib.r_head->prev = t;
     t->next = lib.r_head;
     lib.r_head = t;
   } else {
     // insert before curr
-    curr.prev = t;
-    curr.prev->next = t;
+    curr->prev = t;
+    curr->prev->next = t;
     t->next = curr;
-    t->prev = curr.prev;
+    t->prev = curr->prev;
   }
 }
 
@@ -259,24 +259,24 @@ static void add_to_queue(thread_t* t) {
       return;
     }
 
-    thread_t curr = lib.r_head;
-    while (curr != NULL && curr.priority >= t->priority) curr = curr.next;
+    thread_t *curr = lib.r_head;
+    while (curr != NULL && curr->priority >= t->priority) curr = curr->next;
     if (curr == NULL) {
       // insert at tail
       t->prev = lib.r_tail;
-      lib.r_tail.next = t;
+      lib.r_tail->next = t;
       lib.r_tail = t;
-    } else if (curr.prev == NULL) {
+    } else if (curr->prev == NULL) {
       // insert at head
-      lib.r_head.prev = t;
+      lib.r_head->prev = t;
       t->next = lib.r_head;
       lib.r_head = t;
     } else {
       // insert before curr
-      curr.prev = t;
-      curr.prev->next = t;
+      curr->prev = t;
+      curr->prev->next = t;
       t->next = curr;
-      t->prev = curr.prev;
+      t->prev = curr->prev;
     }
   }
 }
@@ -301,7 +301,7 @@ static void sigalrm_handler(int sig) {
   lib.current->state = READY;
   add_to_queue(lib.current);
 
-  log_event(READY, lib.current->thread_id, lib.current->priority);
+  log_event("READY", lib.current->thread_id, lib.current->priority);
 
   // swap back to scheduler
   swapcontext(&lib.current->context, &lib.scheduler_context);
@@ -357,7 +357,7 @@ static void thread_wrapper(void) {
 
   // for SJF
   stop_timer();
-  end_burst(lib.current)
+  end_burst(lib.current);
 
   lib.current->state = FINISHED;  // update state
 
