@@ -147,20 +147,22 @@ static void stop_timer(void) {
  * Start burst when thread is about to run.
  * @param t Thread that is getting CPU
  */
-static void start_burst(thread_t *t) { gettimeofday(&t->burst_start, NULL); }
+static void start_burst(thread_t* t) { gettimeofday(&t->burst_start, NULL); }
 
-static void end_burst(thread_t *t) {
+static void end_burst(thread_t* t) {
   struct timeval now;
   gettimeofday(&now, NULL);
 
-  double elapsed = (now.tv_sec - t->burst_start.tv_sec) * 1e6 + (now.tv_usec - t->burst_start.tv_usec);
+  double elapsed = (now.tv_sec - t->burst_start.tv_sec) * 1e6 +
+                   (now.tv_usec - t->burst_start.tv_usec);
 
   // aging weight: new = ALPHA * last_time + (1 - ALPHA) * old
   t->job_length = ALPHA * elapsed + (1.0 - ALPHA) * t->job_length;
 
   // update globals
   lib.global_avg_ct++;
-  lib.global_avg_len += (t->job_length - lib.global_avg_len) / lib.global_avg_ct;
+  lib.global_avg_len +=
+      (t->job_length - lib.global_avg_len) / lib.global_avg_ct;
 }
 
 /* ------------------------- READY QUEUE OPERATIONS ------------------------- */
@@ -215,7 +217,7 @@ static void insert_sjf(thread_t* t) {
   }
 
   // find place to insert
-  thread_t *curr = lib.r_head;
+  thread_t* curr = lib.r_head;
   while (curr != NULL && curr->job_length <= t->job_length) {
     curr = curr->next;
   }
@@ -259,7 +261,7 @@ static void add_to_queue(thread_t* t) {
       return;
     }
 
-    thread_t *curr = lib.r_head;
+    thread_t* curr = lib.r_head;
     while (curr != NULL && curr->priority >= t->priority) curr = curr->next;
     if (curr == NULL) {
       // insert at tail
@@ -290,8 +292,9 @@ static void sigalrm_handler(int sig) {
   if (!lib.current || lib.r_head == NULL) return;
 
   // if current thread is still shortest, do nothing
-  if (lib.policy == SJF && lib.r_head->job_length >= lib.current->job_length) return;
-  
+  if (lib.policy == SJF && lib.r_head->job_length >= lib.current->job_length)
+    return;
+
   // pre empt
   lib.preempt = 1;
 
@@ -398,7 +401,7 @@ int thread_libinit(int policy) {
     sa.sa_handler = sigalrm_handler;
     sigemptyset(&sa.sa_mask);
 
-    // sa restart interrupted calls 
+    // sa restart interrupted calls
     sa.sa_flags = SA_RESTART;
     if (sigaction(SIGALRM, &sa, NULL) == -1) return -1;
   }
