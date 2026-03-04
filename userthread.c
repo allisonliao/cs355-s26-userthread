@@ -11,6 +11,19 @@
 
 #include "valgrind.h"
 
+/* -------------------------------- CONSTANTS ------------------------------- */
+
+// aging weight: new = ALPHA * last_time + (1 - ALPHA) * old
+#define ALPHA 0.5
+
+// quantum in microseconds
+#define QUANTUM 10000
+
+// default initial job length
+#define DEFAULT_LENGTH ((double)QUANTUM / 2)
+
+/* ---------------------------------- TYPES --------------------------------- */
+
 typedef enum { RUNNING, READY, BLOCKED, FINISHED } thread_state;
 
 typedef struct thread {
@@ -35,7 +48,8 @@ typedef struct thread {
   int priority;
 
   // for SJF
-  unsigned int job_length;
+  double job_length;           // current estimated burst length
+  struct timeval burst_start;  // start time of last scheduled
 
 } thread_t;
 
@@ -51,44 +65,15 @@ typedef struct {
   ucontext_t scheduler_context;
   int scheduler_valgrind_id;
 
+  // for SJF
+  double global_avg_len;  // global average job length
+  int global_avg_ct;      // number of threads that are counted
+
+  struct sig_atomic_t preempt;
+
 } thread_lib_t;
 
 static thread_lib_t lib;
-
-/**
- * Adds thread to end (tail) of ready queue.
- * @param t Thread to append
- */
-static void append(thread_t* t) {
-  t->next = NULL;
-  t->prev = lib.r_tail;
-  if (lib.r_tail == NULL) {
-    lib.r_head = t;
-  } else {
-    lib.r_tail->next = t;
-  }
-
-  lib.r_tail = t;
-}
-
-/**
- * Returns last thread from head and removes it from the queue.
- * @return Newly removed thread
- */
-static thread_t* pop() {
-  if (lib.r_head == NULL) return NULL;
-  thread_t* popped = lib.r_head;
-  lib.r_head = lib.r_head->next;
-  if (lib.r_head == NULL) {
-    lib.r_tail = NULL;
-  } else {
-    lib.r_head->prev = NULL;
-  }
-  popped->next = NULL;
-  popped->prev = NULL;
-
-  return popped;
-}
 
 /* --------------------------------- LOGGING -------------------------------- */
 
@@ -129,6 +114,203 @@ static void log_close(void) {
   }
 }
 
+/* ----------------------------- SJF SCHEDULING ----------------------------- */
+
+/**
+ * For SJF scheduling, starts timer.
+ */
+static void start_timer(void) {
+  if (lib.policy != SJF) return;
+
+  struct itimerval it;
+  it.it_value.tv_sec = 0;
+  it.it_value.tv_usec = QUANTUM;
+  it.it_interval.tv_sec = 0;
+  it.it_interval.tv_usec = QUANTUM;
+
+  setitimer(ITIMER_REAL, &it, NULL);
+}
+
+/**
+ * For SJF scheduling, stops timer.
+ */
+static void stop_timer(void) {
+  struct itimerval it;
+  memset(&it, 0, sizeof(it));
+  setitimer(ITIMER_REAL, &it, NULL);
+}
+
+/* --------------------------- BURST TIME / AGING --------------------------- */
+
+/**
+ * Start burst when thread is about to run.
+ * @param t Thread that is getting CPU
+ */
+static void start_burst(thread_t t) { gettimeofday(&t.burst_start, NULL); }
+
+static void end_burst(thread_t t) {
+  struct timeval now;
+  gettimeofday(&now, NULL);
+
+  double elapsed = (now.tv_sec - t.burst_start.tv_sec) * 10 ^
+                   6 + (now.tv_usec - t.burst_start.tv_usec);
+
+  // aging weight: new = ALPHA * last_time + (1 - ALPHA) * old
+  t.job_length = ALPHA * elapsed + (1.0 - ALPHA) * t.job_length;
+
+  // update globals
+  lib.global_avg_ct++;
+  lib.global_avg_len += (t.job_length - lib.global_avg_len) / lib.global_avg_ct;
+}
+
+/* ------------------------- READY QUEUE OPERATIONS ------------------------- */
+
+/**
+ * Adds thread to end (tail) of ready queue.
+ * @param t Thread to append
+ */
+static void append(thread_t* t) {
+  t->next = NULL;
+  t->prev = lib.r_tail;
+  if (lib.r_tail == NULL) {
+    lib.r_head = t;
+  } else {
+    lib.r_tail->next = t;
+  }
+
+  lib.r_tail = t;
+}
+
+/**
+ * Returns last thread from head and removes it from the queue.
+ * @return Newly removed thread
+ */
+static thread_t* pop() {
+  if (lib.r_head == NULL) return NULL;
+  thread_t* popped = lib.r_head;
+  lib.r_head = lib.r_head->next;
+  if (lib.r_head == NULL) {
+    lib.r_tail = NULL;
+  } else {
+    lib.r_head->prev = NULL;
+  }
+  popped->next = NULL;
+  popped->prev = NULL;
+
+  return popped;
+}
+
+/**
+ * Inserts thread by SJF algorithm. Only called when policy is already
+ * guaranteed to be SJF.
+ * @param t Thread to be added to ready queue
+ */
+static void insert_sjf(thread_t* t) {
+  t->prev = NULL;
+  t->next = NULL;
+
+  if (lib.r_head == NULL) {
+    lib.r_head = lib.r_tail = t;
+    return;
+  }
+
+  // find place to insert
+  thread_t curr = lib.r_head;
+  while (curr != NULL && curr.job_length <= t->job_length) {
+    curr = curr.next;
+  }
+
+  if (curr == NULL) {
+    // insert at tail
+    t->prev = lib.r_tail;
+    lib.r_tail.next = t;
+    lib.r_tail = t;
+  } else if (curr.prev == NULL) {
+    // insert at head
+    lib.r_head.prev = t;
+    t->next = lib.r_head;
+    lib.r_head = t;
+  } else {
+    // insert before curr
+    curr.prev = t;
+    curr.prev->next = t;
+    t->next = curr;
+    t->prev = curr.prev;
+  }
+}
+
+/**
+ * Adds thread to queue depending on the policy. Priority scheduling is
+ * implemented here.
+ * @param t Thread to be added to ready queue
+ */
+static void add_to_queue(thread_t* t) {
+  if (lib.policy == FIFO) {
+    append(t);
+  } else if (lib.policy == SJF) {
+    insert_sjf(t);
+  } else if (lib.policy == PRIORITY) {
+    // insert sorted by priority descending
+    t->next = NULL;
+    t->prev = NULL;
+
+    if (lib.r_head == NULL) {
+      lib.r_head = lib.r_tail = t;
+      return;
+    }
+
+    thread_t curr = lib.r_head;
+    while (curr != NULL && curr.priority >= t->priority) curr = curr.next;
+    if (curr == NULL) {
+      // insert at tail
+      t->prev = lib.r_tail;
+      lib.r_tail.next = t;
+      lib.r_tail = t;
+    } else if (curr.prev == NULL) {
+      // insert at head
+      lib.r_head.prev = t;
+      t->next = lib.r_head;
+      lib.r_head = t;
+    } else {
+      // insert before curr
+      curr.prev = t;
+      curr.prev->next = t;
+      t->next = curr;
+      t->prev = curr.prev;
+    }
+  }
+}
+
+/* ---------------------- SIGNAL HANDLER FOR PREEMPTION --------------------- */
+
+static void sigalrm_handler(int sig) {
+  (void)sig;
+
+  // if nothing is happening
+  if (!lib.current || lib.r_head == NULL) return;
+
+  // if current thread is still shortest, do nothing
+  if (lib.policy == SJF && lib.r_head->job_length >= lib.current->job_length) return;
+  
+  // pre empt
+  lib.preempt = 1;
+
+  end_burst(lib.current);
+
+  // put current back on queue
+  lib.current->state = READY;
+  add_to_queue(lib.current);
+
+  log_event(READY, lib.current->thread_id, lib.current->priority);
+
+  // swap back to scheduler
+  swapcontext(&lib.current->context, &lib.scheduler_context);
+
+  lib.preempt = 0;
+}
+
+/* ------------------------------- SCHEDULING ------------------------------- */
+
 /**
  * Checks if all threads are finished.
  * @return 1 if all threads are finished, 0 otherwise
@@ -154,7 +336,9 @@ static void scheduler(void) {
     next->state = RUNNING;
     lib.current = next;
 
-    // TODO: SJF record time here
+    // for SJF
+    start_burst(next);
+    start_timer();
 
     log_event("SCHEDULED", next->thread_id, next->priority);
 
@@ -162,12 +346,18 @@ static void scheduler(void) {
   }
 }
 
+/* -------------------------------- THREADING ------------------------------- */
+
 /**
  * Wrapper that calls the thread's function and provides a place for the thread
  * to return to upon termination.
  */
 static void thread_wrapper(void) {
   lib.current->func(lib.current->arg);  // run function
+
+  // for SJF
+  stop_timer();
+  end_burst(lib.current)
 
   lib.current->state = FINISHED;  // update state
 
@@ -245,6 +435,8 @@ int thread_libinit(int policy) {
  * @return 0
  */
 int thread_libterminate(void) {
+  stop_timer();
+
   thread_t* t = lib.all_threads;
   while (t != NULL) {
     thread_t* next = t->all_next;
@@ -277,14 +469,20 @@ int thread_libterminate(void) {
 int thread_create(void (*func)(void*), void* arg, int priority) {
   thread_t* t = (thread_t*)malloc(sizeof(thread_t));
   if (!t) return -1;
-  memset(t, 0, sizeof(thread_t));
-  t->thread_id = lib.next_tid++;
 
+  memset(t, 0, sizeof(thread_t));
+
+  t->thread_id = lib.next_tid++;
   t->priority = priority;
   t->state = READY;
   t->join_waiting_on = -1;
   t->func = func;
   t->arg = arg;
+
+  t->job_length = DEFAULT_LENGTH;
+  if (lib.global_avg_ct > 0) {
+    t->job_length = lib.global_avg_len;
+  }
 
   t->stack = (char*)malloc(STACKSIZE);
   if (t->stack == NULL) {
@@ -320,6 +518,10 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
 int thread_yield(void) {
   if (!lib.current) return 0;
 
+  // for SJF
+  stop_timer();
+  end_burst(lib.current);
+
   log_event("STOPPED", lib.current->thread_id, lib.current->priority);
 
   lib.current->state = READY;
@@ -353,6 +555,10 @@ int thread_join(int tid) {
   if (target->state == FINISHED) {
     return 0;
   }
+
+  // for SJF
+  stop_timer();
+  end_burst(lib.current);
 
   // block current thread until target finishes
   lib.current->state = BLOCKED;
