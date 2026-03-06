@@ -234,10 +234,14 @@ static void insert_sjf(thread_t* t) {
     lib.r_head = t;
   } else {
     // insert before curr
-    curr->prev = t;
-    curr->prev->next = t;
-    t->next = curr;
+    // curr->prev = t;
+    // curr->prev->next = t;
+    // t->next = curr;
+    // t->prev = curr->prev;
     t->prev = curr->prev;
+    t->next = curr->next;
+    curr->prev->next = t;
+    curr->prev = t;
   }
 }
 
@@ -275,10 +279,14 @@ static void add_to_queue(thread_t* t) {
       lib.r_head = t;
     } else {
       // insert before curr
-      curr->prev = t;
-      curr->prev->next = t;
-      t->next = curr;
+      // curr->prev = t;
+      // curr->prev->next = t;
+      // t->next = curr;
+      // t->prev = curr->prev;
       t->prev = curr->prev;
+      t->next = curr->next;
+      curr->prev->next = t;
+      curr->prev = t;
     }
   }
 }
@@ -522,7 +530,7 @@ int thread_create(void (*func)(void*), void* arg, int priority) {
   log_event("CREATED", t->thread_id, t->priority);
 
   // call func with arg
-  append(t);
+  add_to_queue(t);
   return t->thread_id;
 }
 
