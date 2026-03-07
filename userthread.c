@@ -366,17 +366,6 @@ static void add_to_queue(thread_t* t) {
 }
 
 /**
- * Checks if any threads are ready, regardless of queue.
- * @return 1 if there is a ready thread
- */
-static int any_rdy() {
-  if (lib.policy == PRIORITY) {
-    return lib.pq_head[0] || lib.pq_head[1] || lib.pq_head[2];
-  }
-  return lib.r_head != NULL;
-}
-
-/**
  * Gets next thread that is ready, regardless of queue.
  * @return Thread to run
  */
