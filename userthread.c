@@ -339,15 +339,25 @@ static int slot_to_pq_idx(int slot) {
  * @return Chosen next thread
  */
 static thread_t* pq_pick_next() {
+  int best = -1;
+  for (int i = 0; i < 3; i++) {
+    if (lib.pq_head[i] != NULL) {
+      best = i;
+      break;
+    }
+  }
+
+  if (best == -1) return NULL;
   for (int i = 0; i < TOTAL_SLOTS; i++) {
     int idx = slot_to_pq_idx(lib.slot_pos);
     lib.slot_pos = (lib.slot_pos + 1) % TOTAL_SLOTS;
 
-    thread_t* t = pq_pop(idx);
-    if (t != NULL) return t;
+    if (idx <= best && lib.pq_head[idx] != NULL) {
+      return pq_pop(idx);
+    }
   }
 
-  return NULL;
+  return pq_pop(best); // just in case
 }
 
 // UNIVERSAL QUEUE OPERATIONS
