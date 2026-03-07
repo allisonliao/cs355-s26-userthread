@@ -6,9 +6,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+
 #include "userthread.h"
 
-void worker(void *arg) {
+void worker(void* arg) {
   // nothing
 }
 
@@ -23,10 +24,11 @@ int main() {
 
   int r = thread_join(tid);
 
-  if (r == 0) printf("join returned: 0\n");
-  else { 
-    printf("join returned: %d (expected 0)\n", r); 
-    exit(EXIT_FAILURE); 
+  if (r == 0)
+    printf("join returned: 0\n");
+  else {
+    printf("join returned: %d (expected 0)\n", r);
+    exit(EXIT_FAILURE);
   }
 
   thread_libterminate();

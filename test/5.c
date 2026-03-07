@@ -5,13 +5,12 @@
  */
 
 #include <stdio.h>
+
 #include "userthread.h"
 
-void threadB(void *arg) {
-  printf("B runs\n");
-}
+void threadB(void* arg) { printf("B runs\n"); }
 
-void threadA(void *arg) {
+void threadA(void* arg) {
   printf("A start\n");
   thread_yield();
   printf("A end\n");

@@ -1,7 +1,7 @@
 /*
  * Filename: 15.c
- * Test SJF scheduling: thread with lower job_length should be scheduled
- * before the one with higher job_length
+ * Test SJF scheduling: thread with lower job_length should be scheduled before
+ * the one with higher job_length
  *
  * Uses two rounds so global values can update after round 1
  *

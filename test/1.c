@@ -5,11 +5,10 @@
 */
 
 #include <stdio.h>
+
 #include "userthread.h"
 
-void func1(void *arg) {
-  printf("I am func1\n");
-}
+void func1(void* arg) { printf("I am func1\n"); }
 
 int main() {
   thread_libinit(FIFO);

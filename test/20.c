@@ -5,10 +5,11 @@
  */
 
 #include <stdio.h>
+
 #include "userthread.h"
 
-void worker(void *arg) {
-  int n = *(int *)arg;
+void worker(void* arg) {
+  int n = *(int*)arg;
   printf("t%d ran\n", n);
 }
 
@@ -21,7 +22,7 @@ int main() {
   for (int i = 0; i < 3; i++) {
     ids[i] = thread_create(worker, &args[i], 0);
   }
-  
+
   for (int i = 0; i < 3; i++) {
     thread_join(ids[i]);
   }

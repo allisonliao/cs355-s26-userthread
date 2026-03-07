@@ -5,9 +5,10 @@
  */
 
 #include <stdio.h>
+
 #include "userthread.h"
 
-void solo(void *arg) {
+void solo(void* arg) {
   printf("before yield\n");
   thread_yield();
   printf("after yield\n");
@@ -18,7 +19,7 @@ int main() {
 
   int tid = thread_create(solo, NULL, 0);
   thread_join(tid);
-  
+
   thread_libterminate();
   return 0;
 }

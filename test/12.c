@@ -5,13 +5,12 @@
  */
 
 #include <stdio.h>
+
 #include "userthread.h"
 
-void child(void *arg) {
-  printf("child\n");
-}
+void child(void* arg) { printf("child\n"); }
 
-void parent(void *arg) {
+void parent(void* arg) {
   printf("parent start\n");
   thread_create(child, NULL, 0);
   printf("parent end\n");
@@ -25,7 +24,7 @@ int main() {
 
   // yield lets child run
   thread_yield();
-  
+
   thread_libterminate();
   return 0;
 }

@@ -1,7 +1,8 @@
 /*
  * Filename: 17.c
  * Test calls to thread_create return a unique, positive, and increasing thread
- * ID Expected:: IDs unique and increasing: ok\n
+ * ID 
+ * Expected:: IDs unique and increasing: ok\n
  */
 
 #include <stdio.h>

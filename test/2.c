@@ -6,25 +6,28 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+
 #include "userthread.h"
 
-void nothing(void *arg) { }
+void nothing(void* arg) {}
 
 int main() {
   int r = thread_libinit(FIFO);
 
-  if (r == 0) printf("libinit ok\n");
-  else { 
-    printf("libinit failed\n"); 
-    exit(EXIT_FAILURE); 
+  if (r == 0)
+    printf("libinit ok\n");
+  else {
+    printf("libinit failed\n");
+    exit(EXIT_FAILURE);
   }
 
   int tid = thread_create(nothing, NULL, 0);
 
-  if (tid > 0) printf("tid positive\n");
-  else { 
-    printf("tid not positive: %d\n", tid); 
-    exit(EXIT_FAILURE); 
+  if (tid > 0)
+    printf("tid positive\n");
+  else {
+    printf("tid not positive: %d\n", tid);
+    exit(EXIT_FAILURE);
   }
 
   thread_join(tid);

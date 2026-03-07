@@ -5,12 +5,13 @@
  */
 
 #include <stdio.h>
+
 #include "userthread.h"
 
 #define N 10
 
-void worker(void *arg) {
-  int i = *(int *)arg;
+void worker(void* arg) {
+  int i = *(int*)arg;
 
   printf("thread %d\n", i);
 }
@@ -29,7 +30,7 @@ int main() {
   for (int i = 0; i < N; i++) {
     thread_join(ids[i]);
   }
-  
+
   printf("all done\n");
   thread_libterminate();
   return 0;

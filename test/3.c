@@ -6,10 +6,11 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+
 #include "userthread.h"
 
-void print_arg(void *arg) {
-  int val = *(int *)arg;
+void print_arg(void* arg) {
+  int val = *(int*)arg;
   printf("hello from thread: %d\n", val);
 }
 
