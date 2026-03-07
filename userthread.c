@@ -29,10 +29,10 @@
 // priority scheduling ratio slots
 // priority -1 runs 1.5x more than 0, and 0 runs 1.5x more than 1.
 // -1 -> 9 slots, 0 -> 6 slots, 1 -> 4 slots
-#define SLOTS_P_NEG1  9   // priority -1
-#define SLOTS_P_0     6   // priority  0
-#define SLOTS_P_POS1  4   // priority  1
-#define TOTAL_SLOTS  19   // 9 + 6 + 4
+#define SLOTS_P_NEG1 9  // priority -1
+#define SLOTS_P_0 6     // priority  0
+#define SLOTS_P_POS1 4  // priority  1
+#define TOTAL_SLOTS 19  // 9 + 6 + 4
 
 /* ---------------------------------- TYPES --------------------------------- */
 
@@ -67,14 +67,13 @@ typedef struct thread {
 
 typedef struct {
   // FIFO and SJF ready queue
-  thread_t* r_head;       // head of ready queue
-  thread_t* r_tail;       // tail of ready queue
+  thread_t* r_head;  // head of ready queue
+  thread_t* r_tail;  // tail of ready queue
 
   // PRIORITY round-robin queue (three separate queues)
   // index = priority +1
   thread_t* pq_head[3];
   thread_t* pq_tail[3];
-
 
   thread_t* all_threads;  // linked-list all threads
   thread_t* current;      // currently running thread
@@ -92,7 +91,7 @@ typedef struct {
   volatile sig_atomic_t preempt;
 
   // for PRIORITY round-robin tracking
-  int slot_pos; // position in 19-slot cycle
+  int slot_pos;  // position in 19-slot cycle
 
 } thread_lib_t;
 
@@ -148,7 +147,6 @@ static void start_timer(void) {
   it.it_value.tv_usec = 0;
   it.it_interval.tv_sec = 0;
   it.it_interval.tv_usec = 0;
-  
 
   if (lib.policy == SJF) {
     it.it_value.tv_usec = QUANTUM;
@@ -156,7 +154,8 @@ static void start_timer(void) {
   } else if (lib.policy == PRIORITY) {
     it.it_value.tv_usec = PRIORITY_QUANTUM;
     it.it_interval.tv_usec = PRIORITY_QUANTUM;
-  } else return; // no timer for FIFO
+  } else
+    return;  // no timer for FIFO
 
   setitimer(ITIMER_REAL, &it, NULL);
 }
@@ -270,7 +269,7 @@ static void insert_sjf(thread_t* t) {
   }
 }
 
-// PRIORITY QUEUE OPERATIONS
+/* ------------------------ PRIORITY QUEUE OPERATIONS ----------------------- */
 /**
  * Convert a priority value (-1, 0, 1) to a queue index (0, 1, 2).
  * @param priority Value to convert
@@ -306,7 +305,7 @@ static void pq_append(thread_t* t) {
 static thread_t* pq_pop(int idx) {
   if (lib.pq_head[idx] == NULL) return NULL;
 
-  thread_t *t = lib.pq_head[idx];
+  thread_t* t = lib.pq_head[idx];
   lib.pq_head[idx] = t->next;
   if (lib.pq_head[idx] == NULL) {
     lib.pq_tail[idx] = NULL;
@@ -357,12 +356,13 @@ static thread_t* pq_pick_next() {
     }
   }
 
-  return pq_pop(best); // just in case
+  return pq_pop(best);  // just in case
 }
 
-// UNIVERSAL QUEUE OPERATIONS
+/* ----------------------- UNIVERSAL QUEUE OPERATIONS ----------------------- */
 /**
- * Adds thread to queue depending on the policy, calling policy-specific functions.
+ * Adds thread to queue depending on the policy, calling policy-specific
+ * functions.
  * @param t Thread to be added to ready queue
  */
 static void add_to_queue(thread_t* t) {
@@ -385,7 +385,6 @@ static thread_t* next_thread() {
   }
   return pop();
 }
-
 
 /* ---------------------- SIGNAL HANDLER FOR PREEMPTION --------------------- */
 
@@ -444,7 +443,7 @@ static void scheduler(void) {
 
     // for SJF
     if (lib.policy == SJF) start_burst(next);
-    
+
     start_timer();
 
     log_event("SCHEDULED", next->thread_id, next->priority);
@@ -489,7 +488,7 @@ int thread_libinit(int policy) {
 
   lib.policy = policy;
   lib.next_tid = 1;  // 0 is no threads
-  lib.slot_pos = 0; // for priority
+  lib.slot_pos = 0;  // for priority
 
   log_init();
 

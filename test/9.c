@@ -5,10 +5,11 @@
  * Expected:: high priority\nlow priority\ndone\n
  */
 #include <stdio.h>
+
 #include "userthread.h"
 
 void high(void* arg) { printf("high priority\n"); }
-void low(void* arg)  { printf("low priority\n");  }
+void low(void* arg) { printf("low priority\n"); }
 
 int main() {
   thread_libinit(PRIORITY);
